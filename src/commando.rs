@@ -363,6 +363,7 @@ impl CommandoClient {
         params: Value,
         opts: CallOpts,
     ) -> Result<Value, Error> {
+        let call_timeout = effective_timeout(opts.timeout, self.config.timeout);
         let (done_tx, done_rx) = oneshot::channel();
         let cmd = CommandoCommand::new(
             self.alloc_id(),
@@ -381,7 +382,7 @@ impl CommandoClient {
             .await
             .map_err(|_| Error::Io(std::io::ErrorKind::BrokenPipe))?;
 
-        match self.config.timeout {
+        match call_timeout {
             Some(d) => timeout(d, done_rx)
                 .await
                 .map_err(|_| Error::Io(std::io::ErrorKind::TimedOut))?
@@ -391,6 +392,13 @@ impl CommandoClient {
                 .map_err(|_| Error::Io(std::io::ErrorKind::BrokenPipe))?,
         }
     }
+}
+
+fn effective_timeout(
+    per_call_timeout: Option<Duration>,
+    default_timeout: Option<Duration>,
+) -> Option<Duration> {
+    per_call_timeout.or(default_timeout)
 }
 
 // Background task: single reader + demux per internal req_id.
@@ -835,6 +843,19 @@ mod tests {
             ReconnectMode::Never => {}
             _ => panic!("explicit no_reconnect should win"),
         }
+    }
+
+    #[test]
+    fn effective_timeout_prefers_per_call_override() {
+        assert_eq!(
+            effective_timeout(Some(Duration::from_secs(9)), Some(Duration::from_secs(30))),
+            Some(Duration::from_secs(9))
+        );
+        assert_eq!(
+            effective_timeout(None, Some(Duration::from_secs(30))),
+            Some(Duration::from_secs(30))
+        );
+        assert_eq!(effective_timeout(None, None), None);
     }
 
     // --- Retry/queue semantics edge cases -------------------------------------
